@@ -1,0 +1,134 @@
+name: RMX2185 NetHunter Kernel
+
+on:
+  workflow_dispatch:
+
+env:
+  LOCALVERSION: -RMX2185-NH
+  KBUILD_BUILD_USER: yomika
+  KBUILD_BUILD_HOST: nethunter
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout nh branch
+        uses: actions/checkout@v4
+        with:
+          ref: nh
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential cpio curl device-tree-compiler flex gcc-aarch64-linux-gnu git kmod libelf-dev libssl-dev make python3 unzip xz-utils zip
+
+      - name: Download Android 10 Clang 9 and GCC 4.9 toolchains
+        run: |
+          git clone --depth=1 https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/aarch64/aarch64-linux-android-4.9 -b android10-release
+          wget -q https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android10-release/clang-r353983c.tar.gz
+          mkdir -p clang
+          tar -xzf clang-r353983c.tar.gz -C clang/
+          rm -f clang-r353983c.tar.gz
+          echo "$GITHUB_WORKSPACE/clang/bin:$GITHUB_WORKSPACE/aarch64-linux-android-4.9/bin" >> $GITHUB_PATH
+
+      - name: Configure RMX2185-stock + NetHunter features
+        run: |
+          make CC=clang ARCH=arm64 O=$HOME/out RMX2185-stock_defconfig
+          ./scripts/config --file $HOME/out/.config \
+            --disable OPPO_ROOT_CHECK \
+            --disable OPPO_EXECVE_BLOCK \
+            --disable OPPO_EXECVE_REPORT \
+            --enable SYSVIPC \
+            --enable SYSVIPC_SYSCTL \
+            --enable SYSVIPC_COMPAT \
+            --enable RELAY \
+            --enable RFKILL \
+            --enable CFG80211_WEXT \
+            --enable MAC80211 \
+            --enable MAC80211_MESH \
+            --enable MAC80211_LEDS \
+            --enable BT \
+            --enable BT_BREDR \
+            --enable BT_RFCOMM \
+            --enable BT_RFCOMM_TTY \
+            --enable BT_HS \
+            --enable BT_LE \
+            --enable BT_LEDS \
+            --enable BT_DEBUGFS \
+            --enable BT_INTEL \
+            --enable BT_BCM \
+            --enable BT_RTL \
+            --enable BT_HCIBTUSB \
+            --enable BT_HCIBTUSB_BCM \
+            --enable BT_HCIBTUSB_RTL \
+            --enable BT_HCIUART \
+            --enable BT_HCIUART_H4 \
+            --enable BT_HCIVHCI \
+            --enable USB_CONFIGFS \
+            --enable USB_CONFIGFS_F_HID \
+            --enable USB_ACM \
+            --enable USB_CONFIGFS_ACM \
+            --enable USB_CONFIGFS_ECM \
+            --enable USB_CONFIGFS_ECM_SUBSET \
+            --enable USB_CONFIGFS_EEM \
+            --enable USB_CONFIGFS_NCM \
+            --enable USB_CONFIGFS_OBEX \
+            --enable USB_CONFIGFS_RNDIS \
+            --enable USB_USBNET \
+            --enable USB_NET_AX8817X \
+            --enable USB_NET_AX88179_178A \
+            --enable USB_NET_CDCETHER \
+            --enable USB_NET_CDC_NCM \
+            --enable USB_NET_RNDIS_HOST \
+            --enable ATH_COMMON \
+            --enable ATH9K_HW \
+            --enable ATH9K_COMMON \
+            --enable ATH9K_HTC \
+            --enable CARL9170 \
+            --enable ATH6KL \
+            --enable ATH6KL_USB \
+            --enable MT7601U \
+            --enable RT2X00 \
+            --enable RT2500USB \
+            --enable RT73USB \
+            --enable RT2800USB \
+            --enable RT2800USB_RT33XX \
+            --enable RT2800USB_RT35XX \
+            --enable RT2800USB_RT3573 \
+            --enable RT2800USB_RT53XX \
+            --enable RT2800USB_RT55XX \
+            --enable RT2800USB_UNKNOWN \
+            --enable RTL8187 \
+            --enable RTL_CARDS \
+            --enable RTL8XXXU \
+            --enable RTL8XXXU_UNTESTED \
+            --enable ZD1211RW \
+            --enable USB_NET_RNDIS_WLAN
+          make CC=clang ARCH=arm64 O=$HOME/out olddefconfig
+
+      - name: Compile Kernel
+        run: |
+          yes "" | make CC=clang ARCH=arm64 O=$HOME/out -j$(nproc) \
+            HEADER_ARCH=arm64 \
+            SUBARCH=arm64 \
+            LD=ld.lld \
+            AR=llvm-ar \
+            NM=llvm-nm \
+            STRIP=llvm-strip \
+            READELF=llvm-readelf \
+            CROSS_COMPILE=aarch64-linux-android- \
+            CLANG_TRIPLE=aarch64-linux-gnu-
+
+      - name: Collect Kernel Output
+        run: |
+          mkdir -p $GITHUB_WORKSPACE/output/modules
+          cp $HOME/out/arch/arm64/boot/Image.gz $GITHUB_WORKSPACE/output/
+          cp $HOME/out/.config $GITHUB_WORKSPACE/output/final.config
+          find $HOME/out -name "*.ko" -exec cp {} $GITHUB_WORKSPACE/output/modules/ \;
+
+      - name: Upload Kernel Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RMX2185-NetHunter-Kernel
+          path: output/
